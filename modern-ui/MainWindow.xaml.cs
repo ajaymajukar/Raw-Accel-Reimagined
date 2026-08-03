@@ -76,6 +76,8 @@ namespace RawAccelModern
         private int activeLutPointIndex = -1;
         private int selectedLutPointIndex = -1;
         private Point lutDragStartValue;
+        private double maxChartInputSpeed = 40.0;
+        private static readonly double[] ZoomSteps = new double[] { 10, 15, 20, 30, 40, 50, 60, 80, 100, 120, 150, 200, 300, 400, 500 };
 
         private sealed class ThemePalette
         {
@@ -1404,7 +1406,7 @@ namespace RawAccelModern
             double bestDifference = Double.MaxValue;
             for (int i = 0; i < displayedCurve.Count; i++)
             {
-                double candidateInput = 40.0 * i / (displayedCurve.Count - 1.0);
+                double candidateInput = maxChartInputSpeed * i / (displayedCurve.Count - 1.0);
                 double candidateOutput = candidateInput * displayedCurve[i];
                 double difference = Math.Abs(candidateOutput - outputSpeed);
                 if (difference < bestDifference)
@@ -1419,7 +1421,7 @@ namespace RawAccelModern
         private double CurveRatioAt(double inputSpeed)
         {
             if (displayedCurve.Count == 0) return 1;
-            double position = Math.Max(0, Math.Min(40, inputSpeed)) / 40.0 * (displayedCurve.Count - 1);
+            double position = Math.Max(0, Math.Min(maxChartInputSpeed, inputSpeed)) / maxChartInputSpeed * (displayedCurve.Count - 1);
             int lower = (int)Math.Floor(position);
             int upper = Math.Min(displayedCurve.Count - 1, lower + 1);
             double fraction = position - lower;
@@ -1805,7 +1807,7 @@ namespace RawAccelModern
             lutWorkingPoints.Clear();
             for (int i = 0; i <= 8; i++)
             {
-                double x = i * 5.0;
+                double x = i * (maxChartInputSpeed / 8.0);
                 lutWorkingPoints.Add(new Point(x, x));
             }
             selectedLutPointIndex = -1;
@@ -1822,6 +1824,15 @@ namespace RawAccelModern
                 if (lutWorkingPoints.Count > 0 && Math.Abs(lutWorkingPoints[lutWorkingPoints.Count - 1].X - point.X) < 0.001)
                     lutWorkingPoints[lutWorkingPoints.Count - 1] = point;
                 else lutWorkingPoints.Add(point);
+            }
+            if (lutWorkingPoints.Count > 0)
+            {
+                double maxX = lutWorkingPoints.Max(p => p.X);
+                if (maxX > maxChartInputSpeed)
+                {
+                    maxChartInputSpeed = Math.Ceiling(maxX / 10.0) * 10.0;
+                    if (MaxChartSpeedBox != null) MaxChartSpeedBox.Text = FormatNumber(maxChartInputSpeed);
+                }
             }
         }
 
@@ -2373,6 +2384,7 @@ namespace RawAccelModern
                 ConstantIntervalCheck.IsChecked = device["Use constant time interval based on polling rate"] != null && device["Use constant time interval based on polling rate"].Value<bool>();
                 DisableDefaultDeviceCheck.IsChecked = device["disable"] != null && device["disable"].Value<bool>();
             }
+            if (MaxChartSpeedBox != null) MaxChartSpeedBox.Text = FormatNumber(maxChartInputSpeed);
 
             JArray profiles = settings["profiles"] as JArray;
             int index = ProfileBox.SelectedIndex < 0 ? 0 : ProfileBox.SelectedIndex;
@@ -3242,6 +3254,70 @@ namespace RawAccelModern
             DrawChart();
         }
 
+        private void ChartZoomIn_Click(object sender, RoutedEventArgs e)
+        {
+            for (int i = ZoomSteps.Length - 1; i >= 0; i--)
+            {
+                if (ZoomSteps[i] < maxChartInputSpeed - 0.01)
+                {
+                    SetMaxChartInputSpeed(ZoomSteps[i]);
+                    return;
+                }
+            }
+            SetMaxChartInputSpeed(10.0);
+        }
+
+        private void ChartZoomOut_Click(object sender, RoutedEventArgs e)
+        {
+            for (int i = 0; i < ZoomSteps.Length; i++)
+            {
+                if (ZoomSteps[i] > maxChartInputSpeed + 0.01)
+                {
+                    SetMaxChartInputSpeed(ZoomSteps[i]);
+                    return;
+                }
+            }
+            SetMaxChartInputSpeed(500.0);
+        }
+
+        private void SetMaxChartInputSpeed(double newSpeed, bool updateBox = true)
+        {
+            maxChartInputSpeed = Math.Max(10.0, Math.Min(1000.0, newSpeed));
+            if (updateBox && MaxChartSpeedBox != null)
+            {
+                MaxChartSpeedBox.Text = FormatNumber(maxChartInputSpeed);
+            }
+            DrawChart();
+        }
+
+        private void MaxChartSpeedBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            ApplyMaxChartSpeedFromBox();
+        }
+
+        private void MaxChartSpeedBox_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter)
+            {
+                ApplyMaxChartSpeedFromBox();
+                e.Handled = true;
+            }
+        }
+
+        private void ApplyMaxChartSpeedFromBox()
+        {
+            if (MaxChartSpeedBox == null) return;
+            double val = ParseOrDefault(MaxChartSpeedBox.Text, maxChartInputSpeed);
+            if (val >= 10.0 && val <= 1000.0)
+            {
+                SetMaxChartInputSpeed(val, false);
+            }
+            else
+            {
+                MaxChartSpeedBox.Text = FormatNumber(maxChartInputSpeed);
+            }
+        }
+
         private void ConvertToFreeEdit_Click(object sender, RoutedEventArgs e)
         {
             if (settings == null) return;
@@ -3253,8 +3329,8 @@ namespace RawAccelModern
             lutWorkingPoints.Clear();
             for (int i = 0; i <= 8; i++)
             {
-                double input = i * 5.0;
-                int sampleIndex = Math.Min(sampled.Count - 1, (int)Math.Round((sampled.Count - 1) * input / 40.0));
+                double input = i * (maxChartInputSpeed / 8.0);
+                int sampleIndex = Math.Min(sampled.Count - 1, (int)Math.Round((sampled.Count - 1) * input / maxChartInputSpeed));
                 double output = input == 0 ? 0 : input * sampled[sampleIndex] / sensitivity;
                 lutWorkingPoints.Add(new Point(input, Math.Max(0, output)));
             }
@@ -3272,7 +3348,7 @@ namespace RawAccelModern
             double largestGap = Double.MinValue;
             for (int i = 0; i < lutWorkingPoints.Count - 1; i++)
             {
-                double gap = Math.Min(40, lutWorkingPoints[i + 1].X) - Math.Max(0, lutWorkingPoints[i].X);
+                double gap = Math.Min(maxChartInputSpeed, lutWorkingPoints[i + 1].X) - Math.Max(0, lutWorkingPoints[i].X);
                 if (gap > largestGap)
                 {
                     largestGap = gap;
@@ -3358,9 +3434,9 @@ namespace RawAccelModern
             for (int i = 1; i < lutWorkingPoints.Count; i++)
             {
                 Point point = lutWorkingPoints[i];
-                if (point.X <= 0 || point.X > 40) continue;
+                if (point.X <= 0 || point.X > maxChartInputSpeed) continue;
                 double ratio = point.Y / point.X * sensitivity;
-                double x = chartPlotLeft + point.X / 40.0 * chartPlotWidth;
+                double x = chartPlotLeft + point.X / maxChartInputSpeed * chartPlotWidth;
                 double y = chartPlotTop + chartPlotHeight - (ratio - chartYMin) / (chartYMax - chartYMin) * chartPlotHeight;
                 double distance = (position.X - x) * (position.X - x) + (position.Y - y) * (position.Y - y);
                 if (distance <= nearestDistance)
@@ -3389,8 +3465,8 @@ namespace RawAccelModern
             {
                 double minimumX = lutWorkingPoints[activeLutPointIndex - 1].X + 0.25;
                 double maximumX = activeLutPointIndex + 1 < lutWorkingPoints.Count
-                    ? lutWorkingPoints[activeLutPointIndex + 1].X - 0.25 : 40.0;
-                double input = Math.Max(minimumX, Math.Min(maximumX, (position.X - chartPlotLeft) / chartPlotWidth * 40.0));
+                    ? lutWorkingPoints[activeLutPointIndex + 1].X - 0.25 : maxChartInputSpeed;
+                double input = Math.Max(minimumX, Math.Min(maximumX, (position.X - chartPlotLeft) / chartPlotWidth * maxChartInputSpeed));
                 double sensitivity = Math.Max(0.0001, ParseOrDefault(SensBox.Text, 1));
                 double startingRatio = lutDragStartValue.X <= 0 ? sensitivity : lutDragStartValue.Y / lutDragStartValue.X * sensitivity;
                 double verticalTravel = position.Y - curveDragStart.Y;
@@ -3401,8 +3477,8 @@ namespace RawAccelModern
             }
             else if (activeCurveHandle == "offset")
             {
-                double offset = (position.X - chartPlotLeft) / chartPlotWidth * 40.0;
-                OffsetBox.Text = FormatNumber(Math.Max(0, Math.Min(40, offset)));
+                double offset = (position.X - chartPlotLeft) / chartPlotWidth * maxChartInputSpeed;
+                OffsetBox.Text = FormatNumber(Math.Max(0, Math.Min(maxChartInputSpeed, offset)));
             }
             else if (activeCurveHandle == "decay")
             {
@@ -3420,8 +3496,8 @@ namespace RawAccelModern
             }
             else if (activeCurveHandle == "classic-offset")
             {
-                double offset = (position.X - chartPlotLeft) / chartPlotWidth * 40.0;
-                ClassicOffsetBox.Text = FormatNumber(Math.Max(0, Math.Min(40, offset)));
+                double offset = (position.X - chartPlotLeft) / chartPlotWidth * maxChartInputSpeed;
+                ClassicOffsetBox.Text = FormatNumber(Math.Max(0, Math.Min(maxChartInputSpeed, offset)));
             }
             else if (activeCurveHandle == "classic-rate")
             {
@@ -3441,7 +3517,7 @@ namespace RawAccelModern
                 string capMode = SelectedClassicCapMode();
                 double horizontalTravel = position.X - curveDragStart.X;
                 double verticalTravel = position.Y - curveDragStart.Y;
-                double capInput = Math.Max(0.01, Math.Min(40, curveDragStartValue + horizontalTravel / chartPlotWidth * 40.0));
+                double capInput = Math.Max(0.01, Math.Min(maxChartInputSpeed, curveDragStartValue + horizontalTravel / chartPlotWidth * maxChartInputSpeed));
                 double responseHeight = Math.Max(80, chartPlotHeight / 2.0);
                 double capOutput = Math.Max(0.01, curveDragStartSecondaryValue) * Math.Exp(-verticalTravel / responseHeight);
                 capOutput = Math.Max(0.01, Math.Min(100, capOutput));
@@ -3506,7 +3582,7 @@ namespace RawAccelModern
             {
                 double x = left + plotWidth * i / 8.0;
                 AddLine(x, top, x, top + plotHeight, i % 2 == 0 ? "#253752" : "#1B2B42", i % 2 == 0 ? 1 : 0.7, i % 2 == 0 ? null : new DoubleCollection(new double[] { 2, 4 }));
-                if (i % 2 == 0) AddLabel((i * 5).ToString(), x - 10, top + plotHeight + 9, 42, TextAlignment.Center, "#A8B4C7");
+                if (i % 2 == 0) AddLabel(FormatNumber(maxChartInputSpeed * i / 8.0), x - 10, top + plotHeight + 9, 42, TextAlignment.Center, "#A8B4C7");
             }
             for (int i = 0; i <= 5; i++)
             {
@@ -3551,7 +3627,7 @@ namespace RawAccelModern
             Canvas.SetTop(vertical, top + plotHeight / 2 + 80);
             ChartCanvas.Children.Add(vertical);
 
-            int atTen = Math.Min(values.Count - 1, (int)Math.Round((values.Count - 1) * 10.0 / 40.0));
+            int atTen = Math.Min(values.Count - 1, (int)Math.Round((values.Count - 1) * 10.0 / maxChartInputSpeed));
             StatOutput.Text = values[atTen].ToString("0.00", CultureInfo.InvariantCulture);
             StatX.Text = (10 * values[atTen]).ToString("0.0", CultureInfo.InvariantCulture);
             StatY.Text = (10 * values[atTen] * ParseOrDefault(RatioBox.Text, 1)).ToString("0.0", CultureInfo.InvariantCulture);
@@ -3561,33 +3637,33 @@ namespace RawAccelModern
         private void AddNaturalCurveHandles(List<double> values)
         {
             if (values == null || values.Count < 2 || chartPlotWidth <= 0 || chartPlotHeight <= 0) return;
-            double offset = Math.Max(0, Math.Min(40, ParseOrDefault(OffsetBox.Text, 0)));
+            double offset = Math.Max(0, Math.Min(maxChartInputSpeed, ParseOrDefault(OffsetBox.Text, 0)));
             double decay = Math.Max(0.01, Math.Min(20, ParseOrDefault(DecayBox.Text, 1)));
-            double riseInput = Math.Max(offset + 1, Math.Min(39, offset + 10.0 / decay));
+            double riseInput = Math.Max(offset + 1, Math.Min(maxChartInputSpeed - 1, offset + 10.0 / decay));
             AddNaturalCurveHandle("offset", "Curve Start", offset, CurveValueAtInput(values, offset), "#FFBC52");
             AddNaturalCurveHandle("decay", "Curve Rise", riseInput, CurveValueAtInput(values, riseInput), "#42D6FF");
-            AddNaturalCurveHandle("limit", "Curve Limit", 40, CurveValueAtInput(values, 40), "#D87CFF");
+            AddNaturalCurveHandle("limit", "Curve Limit", maxChartInputSpeed, CurveValueAtInput(values, maxChartInputSpeed), "#D87CFF");
         }
 
         private void AddClassicCurveHandles(List<double> values)
         {
             if (values == null || values.Count < 2 || chartPlotWidth <= 0 || chartPlotHeight <= 0) return;
-            double offset = Math.Max(0, Math.Min(40, ParseOrDefault(ClassicOffsetBox.Text, 0)));
-            double remaining = Math.Max(1, 40 - offset);
-            double rateInput = Math.Min(39, offset + Math.Max(2, remaining * 0.28));
-            double exponentInput = Math.Min(39.5, offset + Math.Max(5, remaining * 0.62));
-            double capInput = Math.Max(0.01, Math.Min(40, ParseOrDefault(ClassicCapInputBox.Text, 15)));
+            double offset = Math.Max(0, Math.Min(maxChartInputSpeed, ParseOrDefault(ClassicOffsetBox.Text, 0)));
+            double remaining = Math.Max(1, maxChartInputSpeed - offset);
+            double rateInput = Math.Min(maxChartInputSpeed - 1, offset + Math.Max(2, remaining * 0.28));
+            double exponentInput = Math.Min(maxChartInputSpeed - 0.5, offset + Math.Max(5, remaining * 0.62));
+            double capInput = Math.Max(0.01, Math.Min(maxChartInputSpeed, ParseOrDefault(ClassicCapInputBox.Text, 15)));
             string capMode = SelectedClassicCapMode();
             if (String.Equals(capMode, "output", StringComparison.OrdinalIgnoreCase))
             {
                 double sensitivity = Math.Max(0.0001, ParseOrDefault(SensBox.Text, 1));
                 double target = Math.Max(0.01, ParseOrDefault(ClassicCapOutputBox.Text, 1.5)) * sensitivity;
-                capInput = 40;
+                capInput = maxChartInputSpeed;
                 for (int index = 0; index < values.Count; index++)
                 {
                     if (values[index] >= target)
                     {
-                        capInput = 40.0 * index / (values.Count - 1.0);
+                        capInput = maxChartInputSpeed * index / (values.Count - 1.0);
                         break;
                     }
                 }
@@ -3601,7 +3677,7 @@ namespace RawAccelModern
 
         private void AddClassicCurveHandle(string name, string title, double input, double ratio, string value, string color, Cursor cursor)
         {
-            double x = chartPlotLeft + Math.Max(0, Math.Min(40, input)) / 40.0 * chartPlotWidth;
+            double x = chartPlotLeft + Math.Max(0, Math.Min(maxChartInputSpeed, input)) / maxChartInputSpeed * chartPlotWidth;
             double y = chartPlotTop + chartPlotHeight - (ratio - chartYMin) / (chartYMax - chartYMin) * chartPlotHeight;
             y = Math.Max(chartPlotTop, Math.Min(chartPlotTop + chartPlotHeight, y));
             Ellipse handle = new Ellipse
@@ -3644,9 +3720,9 @@ namespace RawAccelModern
             for (int i = 1; i < lutWorkingPoints.Count; i++)
             {
                 Point point = lutWorkingPoints[i];
-                if (point.X <= 0 || point.X > 40) continue;
+                if (point.X <= 0 || point.X > maxChartInputSpeed) continue;
                 double ratio = point.Y / point.X * sensitivity;
-                double x = chartPlotLeft + point.X / 40.0 * chartPlotWidth;
+                double x = chartPlotLeft + point.X / maxChartInputSpeed * chartPlotWidth;
                 double y = chartPlotTop + chartPlotHeight - (ratio - chartYMin) / (chartYMax - chartYMin) * chartPlotHeight;
                 y = Math.Max(chartPlotTop, Math.Min(chartPlotTop + chartPlotHeight, y));
                 bool selected = i == selectedLutPointIndex;
@@ -3690,7 +3766,7 @@ namespace RawAccelModern
 
         private double CurveValueAtInput(List<double> values, double input)
         {
-            double position = Math.Max(0, Math.Min(40, input)) / 40.0 * (values.Count - 1);
+            double position = Math.Max(0, Math.Min(maxChartInputSpeed, input)) / maxChartInputSpeed * (values.Count - 1);
             int lower = (int)Math.Floor(position);
             int upper = Math.Min(values.Count - 1, lower + 1);
             double fraction = position - lower;
@@ -3699,7 +3775,7 @@ namespace RawAccelModern
 
         private void AddNaturalCurveHandle(string name, string title, double input, double ratio, string color)
         {
-            double x = chartPlotLeft + input / 40.0 * chartPlotWidth;
+            double x = chartPlotLeft + input / maxChartInputSpeed * chartPlotWidth;
             double y = chartPlotTop + chartPlotHeight - (ratio - chartYMin) / (chartYMax - chartYMin) * chartPlotHeight;
             y = Math.Max(chartPlotTop, Math.Min(chartPlotTop + chartPlotHeight, y));
             Ellipse handle = new Ellipse
@@ -3738,9 +3814,9 @@ namespace RawAccelModern
         private void PositionMouseMarker()
         {
             if (!hasMouseMarker || displayedCurve.Count < 2 || chartPlotWidth <= 0 || chartYMax <= chartYMin) return;
-            double shownInput = Math.Max(0, Math.Min(40, lastMarkerInputSpeed));
+            double shownInput = Math.Max(0, Math.Min(maxChartInputSpeed, lastMarkerInputSpeed));
             double shownRatio = CurveRatioAt(shownInput);
-            double x = chartPlotLeft + shownInput / 40.0 * chartPlotWidth;
+            double x = chartPlotLeft + shownInput / maxChartInputSpeed * chartPlotWidth;
             double y = chartPlotTop + chartPlotHeight - (shownRatio - chartYMin) / (chartYMax - chartYMin) * chartPlotHeight;
             y = Math.Max(chartPlotTop, Math.Min(chartPlotTop + chartPlotHeight, y));
 
@@ -3811,7 +3887,7 @@ namespace RawAccelModern
                 {
                     for (int i = 0; i <= 100; i++)
                     {
-                        double speed = Math.Max(0.01, 40.0 * i / 100.0);
+                        double speed = Math.Max(0.01, maxChartInputSpeed * i / 100.0);
                         using (ManagedAccel sample = baseAccel.CreateStatelessCopy())
                         {
                             Tuple<double, double> output = sample.Accelerate(1000, 0, 1.0, 1000.0 / speed);
@@ -3828,7 +3904,7 @@ namespace RawAccelModern
                 double limit = Math.Max(0, ParseOrDefault(LimitBox.Text, 1));
                 for (int i = 0; i <= 100; i++)
                 {
-                    double speed = 40.0 * i / 100.0;
+                    double speed = maxChartInputSpeed * i / 100.0;
                     double rise = speed <= offset ? 0 : (1.0 - Math.Exp(-(speed - offset) * decay / 22.0));
                     values.Add(sens * (1.0 + rise * limit / 2.0));
                 }
