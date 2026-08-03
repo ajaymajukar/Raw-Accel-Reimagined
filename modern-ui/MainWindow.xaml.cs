@@ -3717,11 +3717,11 @@ namespace RawAccelModern
         {
             if (lutWorkingPoints.Count < 2 || chartPlotWidth <= 0 || chartPlotHeight <= 0) return;
             double sensitivity = Math.Max(0.0001, ParseOrDefault(SensBox.Text, 1));
-            for (int i = 1; i < lutWorkingPoints.Count; i++)
+            for (int i = 0; i < lutWorkingPoints.Count; i++)
             {
                 Point point = lutWorkingPoints[i];
-                if (point.X <= 0 || point.X > maxChartInputSpeed) continue;
-                double ratio = point.Y / point.X * sensitivity;
+                if (point.X < 0 || point.X > maxChartInputSpeed) continue;
+                double ratio = point.X == 0 ? sensitivity : point.Y / point.X * sensitivity;
                 double x = chartPlotLeft + point.X / maxChartInputSpeed * chartPlotWidth;
                 double y = chartPlotTop + chartPlotHeight - (ratio - chartYMin) / (chartYMax - chartYMin) * chartPlotHeight;
                 y = Math.Max(chartPlotTop, Math.Min(chartPlotTop + chartPlotHeight, y));
@@ -3736,9 +3736,10 @@ namespace RawAccelModern
                     StrokeThickness = 2,
                     Cursor = Cursors.SizeAll,
                     Tag = "lut:" + i.ToString(CultureInfo.InvariantCulture),
-                    ToolTip = point.X.ToString("0.##", CultureInfo.InvariantCulture) + " → " + point.Y.ToString("0.##", CultureInfo.InvariantCulture)
+                    ToolTip = T("Right-click to edit exact values") + "\n" + point.X.ToString("0.##", CultureInfo.InvariantCulture) + " → " + point.Y.ToString("0.##", CultureInfo.InvariantCulture)
                 };
-                handle.MouseLeftButtonDown += CurveDragHandle_MouseLeftButtonDown;
+                if (i > 0) handle.MouseLeftButtonDown += CurveDragHandle_MouseLeftButtonDown;
+                handle.MouseRightButtonDown += LutPoint_MouseRightButtonDown;
                 Panel.SetZIndex(handle, 42);
                 Canvas.SetLeft(handle, x - handle.Width / 2);
                 Canvas.SetTop(handle, y - handle.Height / 2);
@@ -3761,6 +3762,44 @@ namespace RawAccelModern
                     Panel.SetZIndex(label, 41);
                     ChartCanvas.Children.Add(label);
                 }
+            }
+        }
+
+        private void LutPoint_MouseRightButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (!String.Equals(SelectedMode(), "lut", StringComparison.OrdinalIgnoreCase)) return;
+            FrameworkElement element = sender as FrameworkElement;
+            if (element == null) return;
+            string tag = element.Tag as string;
+            if (String.IsNullOrEmpty(tag) || !tag.StartsWith("lut:")) return;
+
+            int pointIndex;
+            if (!Int32.TryParse(tag.Substring(4), out pointIndex) || pointIndex < 0 || pointIndex >= lutWorkingPoints.Count) return;
+
+            Point current = lutWorkingPoints[pointIndex];
+            Point edited;
+            bool deleteRequested;
+
+            if (AppDialog.ShowPointEditor(this, pointIndex, lutWorkingPoints.Count, current, out edited, out deleteRequested))
+            {
+                if (deleteRequested)
+                {
+                    if (pointIndex > 0 && pointIndex < lutWorkingPoints.Count - 1 && lutWorkingPoints.Count > 2)
+                    {
+                        lutWorkingPoints.RemoveAt(pointIndex);
+                        selectedLutPointIndex = Math.Min(selectedLutPointIndex, lutWorkingPoints.Count - 1);
+                    }
+                }
+                else
+                {
+                    lutWorkingPoints[pointIndex] = edited;
+                    selectedLutPointIndex = pointIndex;
+                }
+
+                NormalizeLutPoints();
+                UpdateLutPointsDisplay();
+                MarkCurvePendingAndRedraw();
+                e.Handled = true;
             }
         }
 
