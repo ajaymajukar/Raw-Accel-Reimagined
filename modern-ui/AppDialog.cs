@@ -228,7 +228,7 @@ namespace RawAccelModern
             return button;
         }
 
-        internal static bool ShowPointEditor(Window owner, int pointIndex, int totalPoints, Point currentPoint, out Point editedPoint, out bool deleteRequested)
+        internal static bool ShowPointEditor(Window owner, int pointIndex, int totalPoints, Point currentPoint, double sensitivity, out Point editedPoint, out bool deleteRequested)
         {
             editedPoint = currentPoint;
             deleteRequested = false;
@@ -238,6 +238,7 @@ namespace RawAccelModern
 
             bool saved = false;
             bool deleted = false;
+            double sensMultiplier = Math.Max(0.0001, sensitivity);
 
             Brush surface = ResourceBrush(owner, "SurfaceBrush", "#0B1627");
             Brush card = ResourceBrush(owner, "CardBrush", "#0E1A2C");
@@ -349,18 +350,20 @@ namespace RawAccelModern
             xGrid.Children.Add(xBox);
             formPanel.Children.Add(xGrid);
 
+            double currentRatio = currentPoint.X == 0 ? sensMultiplier : currentPoint.Y / currentPoint.X * sensMultiplier;
+
             Grid yGrid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
             yGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             yGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
 
             StackPanel yLabelPanel = new StackPanel();
-            yLabelPanel.Children.Add(new TextBlock { Text = "Output Value (Y)", Foreground = text, FontSize = 14, FontWeight = FontWeights.SemiBold });
-            yLabelPanel.Children.Add(new TextBlock { Text = "Output count / multiplier (allows < 0)", Foreground = muted, FontSize = 11, Margin = new Thickness(0, 2, 0, 0) });
+            yLabelPanel.Children.Add(new TextBlock { Text = "Output Ratio", Foreground = text, FontSize = 14, FontWeight = FontWeights.SemiBold });
+            yLabelPanel.Children.Add(new TextBlock { Text = "e.g. 0.5 for 0.5x, 1.0 for 1.0x (allows < 0)", Foreground = muted, FontSize = 11, Margin = new Thickness(0, 2, 0, 0) });
             yGrid.Children.Add(yLabelPanel);
 
             TextBox yBox = new TextBox
             {
-                Text = currentPoint.Y.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                Text = currentRatio.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture),
                 Height = 38,
                 Background = control,
                 Foreground = text,
@@ -420,18 +423,18 @@ namespace RawAccelModern
             Point tempPoint = currentPoint;
             saveBtn.Click += delegate
             {
-                double xVal, yVal;
+                double xVal, ratioVal;
                 string cleanX = (xBox.Text ?? "").Trim().Replace(',', '.');
-                string cleanY = (yBox.Text ?? "").Trim().Replace(',', '.');
+                string cleanRatio = (yBox.Text ?? "").Trim().Replace(',', '.');
                 if (!Double.TryParse(cleanX, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out xVal) || Double.IsNaN(xVal) || Double.IsInfinity(xVal))
                 {
                     errorBlock.Text = "Enter a valid decimal number for X.";
                     errorBlock.Visibility = Visibility.Visible;
                     return;
                 }
-                if (!Double.TryParse(cleanY, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out yVal) || Double.IsNaN(yVal) || Double.IsInfinity(yVal))
+                if (!Double.TryParse(cleanRatio, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out ratioVal) || Double.IsNaN(ratioVal) || Double.IsInfinity(ratioVal))
                 {
-                    errorBlock.Text = "Enter a valid decimal number for Y.";
+                    errorBlock.Text = "Enter a valid decimal number for Output Ratio.";
                     errorBlock.Visibility = Visibility.Visible;
                     return;
                 }
@@ -442,7 +445,8 @@ namespace RawAccelModern
                     return;
                 }
 
-                tempPoint = new Point(xVal, yVal);
+                double rawY = xVal == 0 ? 0 : xVal * ratioVal / sensMultiplier;
+                tempPoint = new Point(xVal, rawY);
                 saved = true;
                 dialog.Close();
             };

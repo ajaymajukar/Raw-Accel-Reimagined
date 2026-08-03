@@ -358,14 +358,22 @@
 
             <Border x:Name="LutEditorCard" Style="{StaticResource Card}" Visibility="Collapsed">
               <StackPanel>
-                <TextBlock Text="Free Curve Editor (LUT)" FontSize="16" FontWeight="SemiBold" />
-                <TextBlock Text="Drag points in any direction. Values are saved only after Save &amp; Apply." TextWrapping="Wrap" Foreground="#718198" FontSize="11" Margin="0,3,0,9" />
-                <TextBlock Text="The final point controls where the curve ends." TextWrapping="Wrap" Foreground="#A77AF4" FontSize="11" Margin="0,0,0,7" />
+                <Grid Margin="0,0,0,3">
+                  <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <TextBlock Text="Free Curve Editor (LUT)" FontSize="16" FontWeight="SemiBold" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Button x:Name="LutUndoButton" Content="↺ Undo" Style="{StaticResource ModernButton}" Padding="8,3" FontSize="11" Click="LutUndo_Click" ToolTip="Undo curve change (Ctrl+Z)"/>
+                    <Button x:Name="LutRedoButton" Content="↻ Redo" Style="{StaticResource ModernButton}" Padding="8,3" Margin="5,0,0,0" FontSize="11" Click="LutRedo_Click" ToolTip="Redo curve change (Ctrl+Y)"/>
+                  </StackPanel>
+                </Grid>
+                <TextBlock Text="Drag points on chart, right-click handles, or type point list below." TextWrapping="Wrap" Foreground="#718198" FontSize="11" Margin="0,3,0,6" />
+                <TextBlock Text="Format: x1,ratio1; x2,ratio2; x3,ratio3..." TextWrapping="Wrap" Foreground="#A77AF4" FontSize="11" Margin="0,0,0,7" />
                 <TextBlock x:Name="LutPointsSummary" Text="0 editable points" Foreground="#8FA0B8" FontSize="11" />
-                <TextBox x:Name="LutPointsBox" IsReadOnly="True" TextWrapping="Wrap" Height="58" VerticalScrollBarVisibility="Auto" Margin="0,5,0,9" FontSize="11" />
-                <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                  <Button x:Name="AddLutPointButton" Height="36" Style="{StaticResource ModernButton}" Content="Add Point" Click="AddLutPoint_Click" />
-                  <Button x:Name="RemoveLutPointButton" Grid.Column="2" Height="36" Style="{StaticResource ModernButton}" Content="Remove Selected" Click="RemoveLutPoint_Click" IsEnabled="False" />
+                <TextBox x:Name="LutPointsBox" IsReadOnly="False" TextWrapping="Wrap" Height="65" VerticalScrollBarVisibility="Auto" Margin="0,5,0,9" FontSize="11" KeyDown="LutPointsBox_KeyDown" />
+                <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="6"/><ColumnDefinition Width="*"/><ColumnDefinition Width="6"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                  <Button x:Name="ApplyLutTextButton" Height="36" Style="{StaticResource AccentButton}" Content="Apply Text" Click="ApplyLutText_Click" ToolTip="Parse and apply text points to the chart" />
+                  <Button x:Name="AddLutPointButton" Grid.Column="2" Height="36" Style="{StaticResource ModernButton}" Content="Add Point" Click="AddLutPoint_Click" />
+                  <Button x:Name="RemoveLutPointButton" Grid.Column="4" Height="36" Style="{StaticResource ModernButton}" Content="Remove Selected" Click="RemoveLutPoint_Click" IsEnabled="False" />
                 </Grid>
               </StackPanel>
             </Border>

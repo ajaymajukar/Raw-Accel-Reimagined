@@ -73,6 +73,8 @@ namespace RawAccelModern
         private double curveDragStartSecondaryValue;
         private int lastCurveDragRenderTick;
         private readonly List<Point> lutWorkingPoints = new List<Point>();
+        private readonly Stack<List<Point>> lutUndoStack = new Stack<List<Point>>();
+        private readonly Stack<List<Point>> lutRedoStack = new Stack<List<Point>>();
         private int activeLutPointIndex = -1;
         private int selectedLutPointIndex = -1;
         private Point lutDragStartValue;
@@ -598,6 +600,7 @@ namespace RawAccelModern
             if (!File.Exists(settingsPath) && File.Exists(exampleSettingsPath))
                 File.Copy(exampleSettingsPath, settingsPath);
             Loaded += MainWindow_Loaded;
+            PreviewKeyDown += MainWindow_PreviewKeyDown;
         }
 
         private void InitializeTrayIcon()
@@ -1839,8 +1842,12 @@ namespace RawAccelModern
         private void UpdateLutPointsDisplay()
         {
             if (LutPointsBox == null || LutPointsSummary == null) return;
+            double sensitivity = Math.Max(0.0001, ParseOrDefault(SensBox == null ? null : SensBox.Text, 1));
             LutPointsBox.Text = String.Join("; ", lutWorkingPoints.Select(point =>
-                point.X.ToString("0.##", CultureInfo.InvariantCulture) + "," + point.Y.ToString("0.##", CultureInfo.InvariantCulture)).ToArray());
+            {
+                double ratio = point.X == 0 ? sensitivity : point.Y / point.X * sensitivity;
+                return point.X.ToString("0.##", CultureInfo.InvariantCulture) + "," + ratio.ToString("0.##", CultureInfo.InvariantCulture);
+            }).ToArray());
             LutPointsSummary.Text = lutWorkingPoints.Count.ToString(CultureInfo.InvariantCulture) + " " + T("editable points");
             if (RemoveLutPointButton != null)
                 RemoveLutPointButton.IsEnabled = selectedLutPointIndex > 0 && selectedLutPointIndex < lutWorkingPoints.Count - 1 && lutWorkingPoints.Count > 2;
@@ -3325,6 +3332,7 @@ namespace RawAccelModern
                 T("Free Edit Conversion"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             List<double> sampled = CalculateCurve();
             if (sampled == null || sampled.Count < 2) return;
+            PushLutHistoryState();
             double sensitivity = Math.Max(0.0001, ParseOrDefault(SensBox.Text, 1));
             lutWorkingPoints.Clear();
             for (int i = 0; i <= 8; i++)
@@ -3356,6 +3364,7 @@ namespace RawAccelModern
                 }
             }
             if (largestGap < 0.5) return;
+            PushLutHistoryState();
             Point first = lutWorkingPoints[gapIndex];
             Point second = lutWorkingPoints[gapIndex + 1];
             lutWorkingPoints.Insert(gapIndex + 1, new Point((first.X + second.X) / 2.0, (first.Y + second.Y) / 2.0));
@@ -3367,6 +3376,7 @@ namespace RawAccelModern
         private void RemoveLutPoint_Click(object sender, RoutedEventArgs e)
         {
             if (selectedLutPointIndex <= 0 || selectedLutPointIndex >= lutWorkingPoints.Count - 1 || lutWorkingPoints.Count <= 2) return;
+            PushLutHistoryState();
             lutWorkingPoints.RemoveAt(selectedLutPointIndex);
             selectedLutPointIndex = -1;
             UpdateLutPointsDisplay();
@@ -3375,6 +3385,7 @@ namespace RawAccelModern
 
         private void MarkCurvePendingAndRedraw()
         {
+            UpdateLutUndoRedoButtons();
             DriverStatus.Text = T("Pending — press Save & Apply");
             DriverStatus.Foreground = new SolidColorBrush(Color.FromRgb(255, 188, 82));
             DrawChart();
@@ -3390,6 +3401,7 @@ namespace RawAccelModern
                 int pointIndex;
                 if (!String.Equals(SelectedMode(), "lut", StringComparison.OrdinalIgnoreCase) ||
                     !Int32.TryParse(handleName.Substring(4), out pointIndex) || pointIndex <= 0 || pointIndex >= lutWorkingPoints.Count) return;
+                PushLutHistoryState();
                 activeCurveHandle = "lut";
                 activeLutPointIndex = pointIndex;
                 selectedLutPointIndex = pointIndex;
@@ -3446,6 +3458,7 @@ namespace RawAccelModern
                 }
             }
             if (nearest < 0) return;
+            PushLutHistoryState();
             activeCurveHandle = "lut";
             activeLutPointIndex = nearest;
             selectedLutPointIndex = nearest;
@@ -3749,7 +3762,7 @@ namespace RawAccelModern
                     TextBlock label = new TextBlock
                     {
                         Text = selected
-                            ? point.X.ToString("0.##", CultureInfo.InvariantCulture) + ", " + point.Y.ToString("0.##", CultureInfo.InvariantCulture)
+                            ? point.X.ToString("0.##", CultureInfo.InvariantCulture) + ", " + ratio.ToString("0.##", CultureInfo.InvariantCulture)
                             : T("Final Level"),
                         Foreground = new SolidColorBrush(Color.FromRgb(216, 124, 255)),
                         FontSize = 10,
@@ -3779,9 +3792,11 @@ namespace RawAccelModern
             Point current = lutWorkingPoints[pointIndex];
             Point edited;
             bool deleteRequested;
+            double sensitivity = Math.Max(0.0001, ParseOrDefault(SensBox == null ? null : SensBox.Text, 1));
 
-            if (AppDialog.ShowPointEditor(this, pointIndex, lutWorkingPoints.Count, current, out edited, out deleteRequested))
+            if (AppDialog.ShowPointEditor(this, pointIndex, lutWorkingPoints.Count, current, sensitivity, out edited, out deleteRequested))
             {
+                PushLutHistoryState();
                 if (deleteRequested)
                 {
                     if (pointIndex > 0 && pointIndex < lutWorkingPoints.Count - 1 && lutWorkingPoints.Count > 2)
@@ -3800,6 +3815,178 @@ namespace RawAccelModern
                 UpdateLutPointsDisplay();
                 MarkCurvePendingAndRedraw();
                 e.Handled = true;
+            }
+        }
+
+        private bool ParseLutPointsText(string rawText, out List<Point> parsedPoints)
+        {
+            parsedPoints = new List<Point>();
+            if (String.IsNullOrWhiteSpace(rawText)) return false;
+
+            double sensitivity = Math.Max(0.0001, ParseOrDefault(SensBox == null ? null : SensBox.Text, 1));
+
+            string[] statements = rawText.Split(new[] { ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+            List<double> numbers = new List<double>();
+
+            foreach (string statement in statements)
+            {
+                string[] parts = statement.Split(new[] { ',', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (string part in parts)
+                {
+                    double val;
+                    string clean = part.Trim().Replace(',', '.');
+                    if (Double.TryParse(clean, NumberStyles.Float, CultureInfo.InvariantCulture, out val) && !Double.IsNaN(val) && !Double.IsInfinity(val))
+                    {
+                        numbers.Add(val);
+                    }
+                }
+            }
+
+            if (numbers.Count < 4 || numbers.Count % 2 != 0) return false;
+
+            for (int i = 0; i + 1 < numbers.Count; i += 2)
+            {
+                double x = numbers[i];
+                double valY = numbers[i + 1];
+
+                double rawY;
+                if (x > 0 && valY <= 10.0 && valY >= -10.0)
+                {
+                    rawY = x * valY / sensitivity;
+                }
+                else
+                {
+                    rawY = valY;
+                }
+
+                parsedPoints.Add(new Point(x, rawY));
+            }
+
+            parsedPoints = parsedPoints.Where(p => p.X >= 0).OrderBy(p => p.X).ToList();
+
+            List<Point> deduplicated = new List<Point>();
+            foreach (Point p in parsedPoints)
+            {
+                if (deduplicated.Count > 0 && Math.Abs(deduplicated[deduplicated.Count - 1].X - p.X) < 0.001)
+                    deduplicated[deduplicated.Count - 1] = p;
+                else
+                    deduplicated.Add(p);
+            }
+
+            parsedPoints = deduplicated;
+            return parsedPoints.Count >= 2;
+        }
+
+        private void ApplyLutText_Click(object sender, RoutedEventArgs e)
+        {
+            ApplyLutTextFromBox();
+        }
+
+        private void LutPointsBox_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            {
+                e.Handled = true;
+                ApplyLutTextFromBox();
+            }
+        }
+
+        private void ApplyLutTextFromBox()
+        {
+            if (LutPointsBox == null) return;
+            List<Point> parsed;
+            if (ParseLutPointsText(LutPointsBox.Text, out parsed))
+            {
+                PushLutHistoryState();
+                lutWorkingPoints.Clear();
+                lutWorkingPoints.AddRange(parsed);
+                selectedLutPointIndex = 0;
+
+                NormalizeLutPoints();
+                UpdateLutPointsDisplay();
+                MarkCurvePendingAndRedraw();
+            }
+            else
+            {
+                MessageBox.Show(this, T("Invalid LUT text format. Use format: x1,ratio1; x2,ratio2; ... (at least 2 points)."),
+                    T("LUT Parse Error"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private void PushLutHistoryState()
+        {
+            lutUndoStack.Push(lutWorkingPoints.Select(p => new Point(p.X, p.Y)).ToList());
+            lutRedoStack.Clear();
+            UpdateLutUndoRedoButtons();
+        }
+
+        private void LutUndo_Click(object sender, RoutedEventArgs e)
+        {
+            UndoLutState();
+        }
+
+        private void LutRedo_Click(object sender, RoutedEventArgs e)
+        {
+            RedoLutState();
+        }
+
+        private void UndoLutState()
+        {
+            if (lutUndoStack.Count == 0) return;
+            lutRedoStack.Push(lutWorkingPoints.Select(p => new Point(p.X, p.Y)).ToList());
+            List<Point> previous = lutUndoStack.Pop();
+            lutWorkingPoints.Clear();
+            lutWorkingPoints.AddRange(previous);
+            selectedLutPointIndex = Math.Min(selectedLutPointIndex, lutWorkingPoints.Count - 1);
+            NormalizeLutPoints();
+            UpdateLutPointsDisplay();
+            MarkCurvePendingAndRedraw();
+            UpdateLutUndoRedoButtons();
+        }
+
+        private void RedoLutState()
+        {
+            if (lutRedoStack.Count == 0) return;
+            lutUndoStack.Push(lutWorkingPoints.Select(p => new Point(p.X, p.Y)).ToList());
+            List<Point> next = lutRedoStack.Pop();
+            lutWorkingPoints.Clear();
+            lutWorkingPoints.AddRange(next);
+            selectedLutPointIndex = Math.Min(selectedLutPointIndex, lutWorkingPoints.Count - 1);
+            NormalizeLutPoints();
+            UpdateLutPointsDisplay();
+            MarkCurvePendingAndRedraw();
+            UpdateLutUndoRedoButtons();
+        }
+
+        private void UpdateLutUndoRedoButtons()
+        {
+            if (LutUndoButton != null) LutUndoButton.IsEnabled = lutUndoStack.Count > 0;
+            if (LutRedoButton != null) LutRedoButton.IsEnabled = lutRedoStack.Count > 0;
+        }
+
+        private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            {
+                if (e.Key == Key.Z)
+                {
+                    if (String.Equals(SelectedMode(), "lut", StringComparison.OrdinalIgnoreCase))
+                    {
+                        e.Handled = true;
+                        if ((Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift)
+                            RedoLutState();
+                        else
+                            UndoLutState();
+                    }
+                }
+                else if (e.Key == Key.Y)
+                {
+                    if (String.Equals(SelectedMode(), "lut", StringComparison.OrdinalIgnoreCase))
+                    {
+                        e.Handled = true;
+                        RedoLutState();
+                    }
+                }
             }
         }
 
